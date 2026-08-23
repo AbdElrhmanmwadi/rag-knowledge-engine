@@ -16,10 +16,12 @@ services:
     env_file:
       - ./env/.env.app
       - ./env/.env
+    ports:
+      - "8000:8000"
     volumes:
       - rag_storage:/data/rag
     healthcheck:
-      test: ["CMD-SHELL", "python -c \"from urllib.request import urlopen; r=urlopen('http://localhost:8000/api/v1/healthz', timeout=5); raise SystemExit(0 if r.status == 200 else 1)\""]
+      test: ["CMD-SHELL", "python -c \"from urllib.request import urlopen; r=urlopen('http://localhost:8000/api/v1/welcome', timeout=5); raise SystemExit(0 if r.status == 200 else 1)\""]
       interval: 30s
       timeout: 10s
       retries: 3
@@ -29,6 +31,8 @@ services:
         condition: service_healthy
       storage-init:
         condition: service_completed_successfully
+      libretranslate:
+        condition: service_healthy
     networks:
       - backend
     restart: unless-stopped
@@ -101,8 +105,9 @@ services:
     image: libretranslate/libretranslate:v1.9.4
     container_name: libretranslate
     user: "0:0"
-    restart: always
     command: --load-only ar,en --req-limit 100
+    ports:
+      - "5000:5000"
     dns:
       - 1.1.1.1
       - 8.8.8.8
@@ -111,13 +116,14 @@ services:
     healthcheck:
       test:
         - CMD-SHELL
-        - ./venv/bin/python -c "from urllib.request import urlopen; import sys; response = urlopen('http://localhost:5000/health', timeout=5); sys.exit(0 if response.status == 200 else 1)"
+        - "./venv/bin/python -c \"from urllib.request import urlopen; import sys; response = urlopen('http://localhost:5000/health', timeout=5); sys.exit(0 if response.status == 200 else 1)\""
       interval: 30s
       timeout: 10s
       retries: 3
       start_period: 300s
     networks:
       - backend
+    restart: unless-stopped
 
   # ===================== Monitoring =====================
   prometheus:

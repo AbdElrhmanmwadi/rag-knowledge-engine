@@ -18,7 +18,7 @@ class LibreTranslateProvider(TranslationProviderInterface):
         api_key: str = None,
         default_target_lang: str = "ar",
         base_url: str = "http://localhost:5000/translate",
-        file_endpoint_url: str = "http://localhost:5000/translate/file",
+        file_endpoint_url: str = "http://localhost:5000/translate_file",
         timeout_seconds: int = 60,
         max_retries: int = 2,
         retry_backoff_seconds: float = 1.0
@@ -161,7 +161,7 @@ class LibreTranslateProvider(TranslationProviderInterface):
         target_lang: Optional[str] = None
     ) -> bytes:
         """
-        Translate a file asynchronously using LibreTranslate's /translate/file endpoint.
+        Translate a file asynchronously using LibreTranslate's /translate_file endpoint.
         
         Args:
             file_bytes: The file content as bytes
@@ -235,7 +235,7 @@ class LibreTranslateProvider(TranslationProviderInterface):
         lines.append(b"")
         lines.append(target_lang.encode("utf-8"))
         
-        # Add API key field. LibreTranslate's /translate/file expects api_key as a
+        # Add API key field. LibreTranslate's /translate_file expects api_key as a
         # multipart form field, NOT an Authorization: Bearer header — see
         # https://docs.libretranslate.com/api/operations/translate_file/
         if self.api_key:
