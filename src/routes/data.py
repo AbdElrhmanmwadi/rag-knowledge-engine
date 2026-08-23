@@ -422,7 +422,6 @@ async def get_file_info(
                 "file_size": file_size or asset_record.asset_size,
                 "asset_type": asset_record.asset_type,
                 "exists_on_disk": file_exists,
-                "file_path": file_path if file_exists else None,
                 "asset_config": asset_record.asset_config or {},
             },
         }
