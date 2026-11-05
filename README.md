@@ -253,7 +253,7 @@ RESEND_API_KEY=your_resend_key
 # Translation (LibreTranslate)
 TRANSLATION_ENGINE=LIBRETRANSLATE
 TRANSLATION_BASE_URL=http://localhost:5000/translate
-TRANSLATION_FILE_ENDPOINT_URL=http://localhost:5000/translate/file
+TRANSLATION_FILE_ENDPOINT_URL=http://localhost:5000/translate_file
 DEFAULT_TARGET_LANG=ar
 # TRANSLATION_API_KEY is only needed for an API-key-protected instance
 # (e.g. libretranslate.com); leave empty for a local/self-hosted instance.
