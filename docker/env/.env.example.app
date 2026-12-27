@@ -93,6 +93,7 @@ LANGSMITH_PROJECT="rag-knowledge-engine"
 LANGSMITH_ENDPOINT="https://api.smith.langchain.com"
 
 # ========================= Auth =========================
+# Required, 32+ characters. Generate: python -c "import secrets; print(secrets.token_urlsafe(48))"
 JWT_SECRET_KEY="replace-with-a-strong-random-secret"
 JWT_ALGORITHM="HS256"
 ACCESS_TOKEN_EXPIRE_MINUTES=30
