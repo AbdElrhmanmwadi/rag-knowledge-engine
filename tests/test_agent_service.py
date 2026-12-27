@@ -24,7 +24,7 @@ class FakeTools:
         self.search_calls = 0
         self.answer_calls = 0
 
-    async def rag_search(self, project, query, limit):
+    async def rag_search(self, project, query, limit, query_vector=None):
         self.search_calls += 1
         return AgentToolResult(
             name="rag_search",
@@ -33,7 +33,7 @@ class FakeTools:
             data=self.documents,
         )
 
-    async def rag_answer(self, project, query, limit):
+    async def rag_answer(self, project, query, limit, history=None, documents=None):
         self.answer_calls += 1
         return AgentToolResult(
             name="rag_answer",

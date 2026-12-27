@@ -210,3 +210,5 @@ __marimo__/
 PROJECT_ANALYSIS.md
 *.md
 *.txt
+# Dependency lists are source files, unlike other .txt files.
+!requirements*.txt

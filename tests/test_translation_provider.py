@@ -36,8 +36,7 @@ class TranslationProviderTests(unittest.TestCase):
     
     def _async_test(self, coro):
         """Helper to run async test methods."""
-        loop = asyncio.get_event_loop()
-        return loop.run_until_complete(coro)
+        return asyncio.run(coro)
     
     def test_translate_text_retries_on_connection_reset(self):
         """Test that translate_text retries on transient connection errors."""
