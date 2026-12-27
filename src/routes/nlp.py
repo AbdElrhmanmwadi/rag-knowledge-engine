@@ -2,6 +2,7 @@ from fastapi import APIRouter, Depends, status, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 import logging
 
+from helpers.provider_errors import provider_error_message
 from controllers import NLPController
 from models.ChunkModel import ChunkModel
 from models.enums.ResponseEnums import ResponseStatus
@@ -165,9 +166,9 @@ async def answer_rag_question(
                     if chunk:
                         produced = True
                         yield sse("delta", {"text": chunk})
-            except Exception:
+            except Exception as exc:
                 logger.exception("RAG answer stream failed for project_id=%s", project_id)
-                yield sse("error", {"detail": "Answer generation failed"})
+                yield sse("error", {"detail": provider_error_message(exc) or "Answer generation failed"})
                 return
             if not produced:
                 # No documents / no answer — mirror the non-stream 400 message.

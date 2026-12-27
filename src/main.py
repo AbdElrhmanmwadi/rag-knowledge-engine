@@ -2,6 +2,8 @@ import asyncio
 import logging
 import os
 
+import openai
+from cohere.core.api_error import ApiError as CohereApiError
 from fastapi import FastAPI
 from controllers.VoiceController import VoiceController
 from routes import agent, auth_router, base, data, feedback, nlp, projects, translation_router, voice
@@ -10,6 +12,7 @@ from sqlalchemy.ext.asyncio import create_async_engine, AsyncSession
 from helpers.config import get_settings
 from helpers.db import to_asyncpg_url
 from helpers.observability import configure_langsmith
+from helpers.provider_errors import AIProviderUnavailable, provider_error_handler
 from stores.llm.providers.LLMProviderFactory import LLMProviderFactory
 from stores.llm.voice import VoiceProviderFactory
 
@@ -21,6 +24,10 @@ from prometheus_fastapi_instrumentator import Instrumentator
 
 
 app = FastAPI()
+
+# AI provider out of quota or down: a clear 503 instead of a bare 500.
+for _provider_error in (AIProviderUnavailable, openai.APIError, CohereApiError):
+    app.add_exception_handler(_provider_error, provider_error_handler)
 
 app.add_middleware(
   CORSMiddleware,

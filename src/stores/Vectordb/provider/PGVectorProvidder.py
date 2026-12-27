@@ -65,11 +65,11 @@ class PGVectorDBProvider(VectorDBInterface):
                 count_sql = sql_text(f'SELECT COUNT(*) FROM {collection_name}')
 
                 table_info = await session.execute(table_info_sql, {"collection_name": collection_name})
-                record_count = await session.execute(count_sql)
-
                 table_data = table_info.fetchone()
                 if not table_data:
+                    # Not indexed yet: counting a table that does not exist would raise.
                     return None
+                record_count = await session.execute(count_sql)
                 
                 return {
                     "table_info": {

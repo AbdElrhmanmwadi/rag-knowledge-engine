@@ -3,6 +3,7 @@ import logging
 
 from fastapi import HTTPException, status
 
+from helpers.provider_errors import provider_error_message
 from controllers.NLPController import NLPController
 from models.AgentSessionModel import AgentSessionModel
 from models.db_schemes.minirag.scheme import Project
@@ -170,9 +171,10 @@ class AgentController:
         except (GeneratorExit, asyncio.CancelledError):
             # Client disconnected mid-stream: do not persist a partial answer.
             raise
-        except Exception:
+        except Exception as exc:
             logger.exception("Agent stream failed mid-generation")
-            yield {"event": "error", "data": {"detail": "Generation failed mid-stream"}}
+            detail = provider_error_message(exc) or "Generation failed mid-stream"
+            yield {"event": "error", "data": {"detail": detail}}
             return
 
         answer = "".join(answer_parts).strip()

@@ -5,6 +5,7 @@ from typing import List
 from models.db_schemes.minirag.scheme.project import Project
 from models.db_schemes.minirag.scheme.data_chunk import DataChunk
 from stores.LLMEnum import DocumentTypeEnum
+from helpers.provider_errors import raise_if_provider_unavailable
 from helpers.observability import traceable
 from helpers.streaming import aiter_in_thread
 
@@ -92,10 +93,11 @@ class NLPController(BaseController):
                     await self.vectordb_client.create_vector_index(collection_name=target_name)
                     if rebuild:
                         await self.vectordb_client.replace_collection(source_name=target_name, target_name=live_name)
-                except Exception:
+                except Exception as exc:
                     logger.exception("Indexing project %s failed after %s chunks", project.project_id, count)
                     if rebuild:
                         await self.vectordb_client.delete_collection(collection_name=target_name)
+                    raise_if_provider_unavailable(exc)
                     return None
                 # Cached answers were produced from the previous index.
                 await self.drop_answer_cache(project)
@@ -359,6 +361,7 @@ class NLPController(BaseController):
             )
         except Exception as e:
             logger.error(f"Error generating text: {str(e)}")
+            raise_if_provider_unavailable(e)
             answer = None
         return answer,full_prompt,chat_history
 
