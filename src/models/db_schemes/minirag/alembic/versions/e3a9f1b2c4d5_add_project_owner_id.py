@@ -7,8 +7,8 @@ Create Date: 2026-06-02 00:00:00.000000
 Backfill strategy (existing deployments):
   1. Add owner_id as nullable.
   2. Assign every existing project to the user with the smallest users.id
-     (typically the first registered account). Requires at least one user row;
-     run auth migrations and register a user before upgrading if the DB is empty.
+     (typically the first registered account). Requires at least one user row
+     when projects exist; an empty database has nothing to backfill.
   3. Enforce NOT NULL and add the foreign key to users.id.
 
 New projects created after this migration must set owner_id via the API layer.
@@ -33,16 +33,21 @@ def upgrade() -> None:
         sa.text("SELECT MIN(id) FROM users")
     ).scalar()
 
-    if default_owner is None:
-        raise RuntimeError(
-            "Cannot add projects.owner_id: no users exist. "
-            "Create at least one user (e.g. via /auth/register) before running this migration."
-        )
+    # A fresh database has neither projects nor users: there is nothing to backfill.
+    has_projects = connection.execute(
+        sa.text("SELECT EXISTS (SELECT 1 FROM projects)")
+    ).scalar()
 
-    connection.execute(
-        sa.text("UPDATE projects SET owner_id = :owner_id WHERE owner_id IS NULL"),
-        {"owner_id": default_owner},
-    )
+    if has_projects:
+        if default_owner is None:
+            raise RuntimeError(
+                "Cannot add projects.owner_id: projects exist but no users do. "
+                "Create at least one user (e.g. via /auth/register) before running this migration."
+            )
+        connection.execute(
+            sa.text("UPDATE projects SET owner_id = :owner_id WHERE owner_id IS NULL"),
+            {"owner_id": default_owner},
+        )
 
     op.alter_column("projects", "owner_id", nullable=False)
     op.create_index(op.f("ix_projects_owner_id"), "projects", ["owner_id"], unique=False)

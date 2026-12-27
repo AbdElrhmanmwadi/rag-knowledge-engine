@@ -114,7 +114,7 @@ class AuthControllerGoogleTests(unittest.TestCase):
             VECTOR_DB_DISTANCE_METHOD="cosine",
             PRIMARY_LANG="en",
             DEFAULT_LANG="en",
-            JWT_SECRET_KEY="test-secret-key",
+            JWT_SECRET_KEY="k" * 40,
             GOOGLE_CLIENT_ID="test-client-id.apps.googleusercontent.com",
         )
 
@@ -151,7 +151,7 @@ class AuthControllerGoogleTests(unittest.TestCase):
             username="existing",
             hashed_password="bcrypt_sha256$hash",
             auth_provider="local",
-            is_verified=False,
+            is_verified=True,
         )
 
         db = AsyncMock()
@@ -171,7 +171,25 @@ class AuthControllerGoogleTests(unittest.TestCase):
         self.assertEqual(result["access_token"], "access")
         self.assertEqual(existing_user.google_id, "google-sub-123")
         self.assertEqual(existing_user.auth_provider, "both")
-        self.assertTrue(existing_user.is_verified)
+        self.assertEqual(existing_user.hashed_password, "bcrypt_sha256$hash")
+
+    def test_google_login_drops_password_of_unverified_account(self):
+        """Registering someone else's address must not leave a working password behind."""
+        planted = User(
+            id=1, email="victim@example.com", username="attacker",
+            hashed_password="bcrypt_sha256$attacker", auth_provider="local", is_verified=False,
+        )
+        db = AsyncMock()
+        db.add = MagicMock()
+        db.scalar = AsyncMock(side_effect=[None, planted])
+        google_user = GoogleUserInfo(google_id="g", email="victim@example.com", name=None)
+
+        with patch("controllers.auth_controller.verify_google_id_token", return_value=google_user):
+            self._async_test(AuthController.google_login("token", db, self._settings()))
+
+        self.assertIsNone(planted.hashed_password)
+        self.assertEqual(planted.auth_provider, "google")
+        self.assertTrue(planted.is_verified)
 
     def test_login_rejects_google_only_account(self):
         google_user = User(
@@ -187,7 +205,7 @@ class AuthControllerGoogleTests(unittest.TestCase):
         db = AsyncMock()
         db.scalar = AsyncMock(return_value=google_user)
 
-        from schemas.auth import LoginRequest
+        from routes.schemes.auth import LoginRequest
 
         with self.assertRaises(HTTPException) as ctx:
             self._async_test(

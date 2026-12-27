@@ -8,6 +8,7 @@ from routes import agent, auth_router, base, data, feedback, nlp, projects, tran
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.ext.asyncio import create_async_engine, AsyncSession
 from helpers.config import get_settings
+from helpers.db import to_asyncpg_url
 from helpers.observability import configure_langsmith
 from stores.llm.providers.LLMProviderFactory import LLMProviderFactory
 from stores.llm.voice import VoiceProviderFactory
@@ -56,8 +57,7 @@ async def startup_event():
     # Railway توفر DATABASE_URL تلقائياً, أو استخدم المتغيرات اليدوية
     database_url = os.getenv('DATABASE_URL')
     if database_url:
-        # تحويل postgres إلى postgresql+asyncpg إذا لزم الحال
-        postgres_conn = database_url.replace('postgres://', 'postgresql+asyncpg://')
+        postgres_conn = to_asyncpg_url(database_url)
     else:
         postgres_conn = f"postgresql+asyncpg://{settings.POSTGRES_USERNAME}:{settings.POSTGRES_PASSWORD}@{settings.POSTGRES_HOST}:{settings.POSTGRES_PORT}/{settings.POSTGRES_DB}"
     

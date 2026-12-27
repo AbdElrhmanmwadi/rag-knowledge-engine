@@ -137,11 +137,16 @@ class Settings(BaseSettings):
     )
 
     @model_validator(mode="after")
-    def validate_production_security(self) -> "Settings":
+    def validate_security(self) -> "Settings":
+        # Enforced in every environment: with an empty or published key anyone can
+        # sign an access token for any user.
+        unsafe_secrets = {"", "replace-with-a-strong-random-secret", "change-me", "change_me"}
+        if self.JWT_SECRET_KEY in unsafe_secrets or len(self.JWT_SECRET_KEY) < 32:
+            raise ValueError(
+                "JWT_SECRET_KEY must be a unique secret of at least 32 characters. "
+                "Generate one with: python -c 'import secrets; print(secrets.token_urlsafe(48))'"
+            )
         if self.APP_ENV.lower() in {"production", "prod"}:
-            unsafe_secrets = {"", "replace-with-a-strong-random-secret", "change-me", "change_me"}
-            if self.JWT_SECRET_KEY in unsafe_secrets or len(self.JWT_SECRET_KEY) < 32:
-                raise ValueError("JWT_SECRET_KEY must be a unique secret of at least 32 characters in production")
             if self.FRONTEND_BASE_URL.startswith("http://"):
                 raise ValueError("FRONTEND_BASE_URL must use HTTPS in production")
         return self
