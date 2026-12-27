@@ -163,9 +163,9 @@ against a Conda env, e.g. `conda activate mini-rag-full-win`).
 
 ### Full Docker stack (recommended)
 
-`docker/docker-compose.yml` runs the **entire application** as an 11-service stack:
+`docker/docker-compose.yml` runs the **entire application** as a 10-service stack:
 the FastAPI backend, a placeholder frontend, an Nginx reverse proxy, PostgreSQL
-(pgvector), MongoDB, Qdrant, LibreTranslate, and a monitoring stack (Prometheus,
+(pgvector), Qdrant, LibreTranslate, and a monitoring stack (Prometheus,
 Grafana, postgres-exporter, node-exporter).
 
 ```bash
@@ -187,11 +187,20 @@ in **[docker/README.md](docker/README.md)**.
 To bring up just the databases/translation (e.g. when running the app locally):
 
 ```bash
-docker compose -f docker/docker-compose.yml up -d pgvector mongodb libretranslate
+docker compose -f docker/docker-compose.yml up -d pgvector libretranslate
 ```
 
 Or provide your own PostgreSQL with the `vector` extension and point `.env`/the
 Alembic URL at it.
+
+### Tests
+
+```bash
+pip install -r requirements-test.txt
+pytest                      # unit tests
+# API tests on a real PostgreSQL + pgvector (creates and drops its own database):
+TEST_DATABASE_URL=postgresql://postgres:PASSWORD@localhost:5432/postgres pytest
+```
 
 ### Database migrations (required)
 

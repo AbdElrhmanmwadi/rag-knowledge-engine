@@ -171,7 +171,7 @@ class OpenAIprovider(LLMInterface):
             return None
         response =self.client.embeddings.create(
             model=self.embedding_model_id,
-            input=[text] if isinstance(text, str) else [self.process_text(t) for t in text]
+            input=[self.process_text(text)] if isinstance(text, str) else [self.process_text(t) for t in text]
         )
         if response is None or response.data is None or len(response.data) == 0:
             self.logger.error("Error while embedding text with openai")

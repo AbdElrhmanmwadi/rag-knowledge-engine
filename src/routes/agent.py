@@ -9,6 +9,7 @@ from helpers.db import get_db
 from helpers.streaming import sse
 from models.enums.ResponseEnums import ResponseStatus
 from models.user_model import User
+from routes.schemes.common import PathId
 from routes.schemes.agent import AgentChatRequest
 from services.project_access import get_project_for_user
 
@@ -36,7 +37,7 @@ def _controller(request: Request, settings: Settings) -> AgentController:
 @agent_router.post("/chat/{project_id}")
 async def agent_chat(
     request: Request,
-    project_id: int,
+    project_id: PathId,
     chat_request: AgentChatRequest,
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
@@ -95,7 +96,7 @@ async def agent_chat(
 @agent_router.get("/sessions/{project_id}")
 async def list_agent_sessions(
     request: Request,
-    project_id: int,
+    project_id: PathId,
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
     settings: Settings = Depends(get_settings),
@@ -119,8 +120,8 @@ async def list_agent_sessions(
 @agent_router.get("/sessions/{project_id}/{session_id}")
 async def get_agent_session(
     request: Request,
-    project_id: int,
-    session_id: int,
+    project_id: PathId,
+    session_id: PathId,
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
     settings: Settings = Depends(get_settings),
@@ -148,8 +149,8 @@ async def get_agent_session(
 @agent_router.delete("/sessions/{project_id}/{session_id}")
 async def delete_agent_session(
     request: Request,
-    project_id: int,
-    session_id: int,
+    project_id: PathId,
+    session_id: PathId,
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
     settings: Settings = Depends(get_settings),

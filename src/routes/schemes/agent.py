@@ -1,10 +1,12 @@
 from pydantic import BaseModel, Field
 from typing import Any, Optional
 
+from routes.schemes.common import MAX_DB_INT
+
 
 class AgentChatRequest(BaseModel):
     message: str = Field(min_length=1, max_length=8000)
-    session_id: Optional[int] = None
+    session_id: Optional[int] = Field(default=None, ge=1, le=MAX_DB_INT)
     limit: Optional[int] = Field(default=None, ge=1, le=50)
     stream: bool = False
 

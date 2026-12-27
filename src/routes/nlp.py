@@ -5,10 +5,9 @@ import logging
 from controllers import NLPController
 from models.ChunkModel import ChunkModel
 from models.enums.ResponseEnums import ResponseStatus
+from routes.schemes.common import PathId
 from routes.schemes.nlp import PushRequest, searchRequest
 from models.user_model import User
-from tqdm.auto import tqdm
-from tqdm.contrib.logging import logging_redirect_tqdm
 from helpers.auth_dependencies import get_current_user
 from helpers.db import get_db
 from helpers.streaming import sse
@@ -26,7 +25,7 @@ logger = logging.getLogger("uvicorn.error")
 @nlp_router.post("/index/push/{project_id}")
 async def index_project(
     request: Request,
-    project_id: int,
+    project_id: PathId,
     Push_Request: PushRequest,
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
@@ -42,55 +41,22 @@ async def index_project(
         generation_client=request.app.generation_client,
         template_parser=request.app.template_parser,
     )
-    has_record = True
-    page_no = 1
-    inserted_items_count = 0
-
-    _ = await request.app.vectordb_client.create_collection(
-        collection_name=nlp_controller.create_collection_name(project_id=project.project_id),
-        embedding_size=request.app.embedding_client.embedding_size,
-        do_reset=Push_Request.do_reset,
+    indexed_chunks = await nlp_controller.index_project(
+        project=project, chunk_model=chunk_model, do_reset=bool(Push_Request.do_reset)
     )
-
-    total_chunks_count = await chunk_model.get_chunks_count_by_project_id(
-        project_id=project.project_id
-    )
-    bar = tqdm(total=total_chunks_count, desc="Indexing chunks into vector database", position=0)
-
-    if total_chunks_count == 0:
-        has_record = False
-
-    with logging_redirect_tqdm():
-        while has_record:
-            page_chunks = await chunk_model.get_chunks_by_project_id(
-                project_id=project.project_id, page_number=page_no
-            )
-            is_first_page = page_no == 1
-            if not page_chunks or len(page_chunks) == 0:
-                has_record = False
-                break
-            is_inserted = await nlp_controller.index_into_vectordb(
-                project=project, chunks=page_chunks, do_reset=is_first_page
-            )
-            if not is_inserted:
-                return JSONResponse(
-                    status_code=status.HTTP_400_BAD_REQUEST,
-                    content={
-                        "signal": ResponseStatus.INSERT_INTO_VECTORDB_ERROR.value,
-                    },
-                )
-            bar.update(len(page_chunks))
-            inserted_items_count += len(page_chunks)
-            page_no += 1
-
-        collection_name = nlp_controller.create_collection_name(project_id=project.project_id)
-        await request.app.vectordb_client.create_vector_index(collection_name=collection_name)
-        bar.close()
+    if indexed_chunks is None:
+        return JSONResponse(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            content={
+                "signal": ResponseStatus.INSERT_INTO_VECTORDB_ERROR.value,
+            },
+        )
 
     return JSONResponse(
         status_code=status.HTTP_200_OK,
         content={
             "signal": ResponseStatus.INSERT_INTO_VECTORDB_SUCCESS.value,
+            "indexed_chunks": indexed_chunks,
         },
     )
 
@@ -98,7 +64,7 @@ async def index_project(
 @nlp_router.get("/index/info/{project_id}")
 async def get_project_index_info(
     request: Request,
-    project_id: int,
+    project_id: PathId,
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
@@ -125,7 +91,7 @@ async def get_project_index_info(
 @nlp_router.post("/index/search/{project_id}")
 async def search_project_index(
     request: Request,
-    project_id: int,
+    project_id: PathId,
     search_request: searchRequest,
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
@@ -169,7 +135,7 @@ async def search_project_index(
 @nlp_router.post("/index/answer/{project_id}")
 async def answer_rag_question(
     request: Request,
-    project_id: int,
+    project_id: PathId,
     search_request: searchRequest,
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
@@ -223,7 +189,8 @@ async def answer_rag_question(
             },
         )
 
-    rag_answer, full_prompt, chat_history = await nlp_controller.answer_rag_question(
+    # The prompt and history stay server-side: they hold the system prompt.
+    rag_answer, _full_prompt, _chat_history = await nlp_controller.answer_rag_question(
         query=search_request.text, project=project, limit=search_request.limit,
         template_group="rag_chat",
     )
@@ -240,7 +207,5 @@ async def answer_rag_question(
         content={
             "signal": ResponseStatus.RAG_ANSWER_SUCCESS.value,
             "answer": rag_answer,
-            "full_prompt": full_prompt,
-            "chat_history": chat_history,
         },
     )

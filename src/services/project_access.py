@@ -4,12 +4,19 @@ Ownership is enforced via ``owner_id`` today. Extend ``user_has_project_access``
 when adding ``project_members`` / roles without changing route handlers.
 """
 
+from secrets import randbelow
+
 from fastapi import HTTPException, status
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from models.db_schemes.minirag.scheme import Project
 from models.db_schemes.minirag.scheme.translation_job import TranslationJob
+
+
+# Largest value of the INTEGER primary key.
+MAX_PROJECT_ID = 2_147_483_647
 
 
 def user_has_project_access(project: Project, user_id: int) -> bool:
@@ -24,6 +31,24 @@ def check_project_access(project: Project, user_id: int) -> None:
             status_code=status.HTTP_403_FORBIDDEN,
             detail="You do not have access to this project",
         )
+
+
+async def create_project_for_user(db: AsyncSession, user_id: int) -> Project:
+    """Create a project under a server-chosen id, so clients need not guess a free one."""
+    for _ in range(10):
+        project = Project(project_id=randbelow(MAX_PROJECT_ID) + 1, owner_id=user_id)
+        db.add(project)
+        try:
+            await db.commit()
+        except IntegrityError:
+            await db.rollback()
+            continue
+        await db.refresh(project)
+        return project
+    raise HTTPException(
+        status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+        detail="Could not allocate a project id",
+    )
 
 
 async def get_project_for_user(

@@ -5,7 +5,7 @@ import cohere
 
 import logging
 
-from stores.LLMEnum import CohereEnums
+from stores.LLMEnum import CohereEnums, DocumentTypeEnum
 from stores.LLMinterface import LLMInterface
 from helpers.observability import traceable, add_llm_run_metadata, reduce_stream_chunks
 from helpers.streaming import open_stream_with_retry
@@ -185,7 +185,7 @@ class CoHereProvider(LLMInterface):
                     self.logger.error("embedding model for OpenAI was not set ")
                     return None
         input_type=CohereEnums.DOCUMENT.value 
-        if document_type == CohereEnums.QUERY.value:
+        if document_type == DocumentTypeEnum.QUERY.value:
                 input_type=CohereEnums.QUERY.value
         response =self.client.embed(
                 model=self.embedding_model_id,

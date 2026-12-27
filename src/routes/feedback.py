@@ -7,6 +7,7 @@ from helpers.db import get_db
 from models.FeedbackModel import FeedbackModel
 from models.enums.ResponseEnums import ResponseStatus
 from models.user_model import User
+from routes.schemes.common import PathId
 from routes.schemes.feedback import FeedbackRequest
 from services.project_access import get_project_for_user
 
@@ -20,7 +21,7 @@ feedback_router = APIRouter(
 @feedback_router.post("/{project_id}")
 async def submit_feedback(
     request: Request,
-    project_id: int,
+    project_id: PathId,
     feedback_request: FeedbackRequest,
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
@@ -60,7 +61,7 @@ async def submit_feedback(
 @feedback_router.get("/{project_id}/analytics")
 async def feedback_analytics(
     request: Request,
-    project_id: int,
+    project_id: PathId,
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
     top_n: int = Query(default=10, ge=1, le=50),

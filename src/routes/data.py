@@ -1,3 +1,4 @@
+import asyncio
 import shutil
 
 from fastapi import APIRouter, Depends, HTTPException, Request, UploadFile, status
@@ -11,6 +12,7 @@ import aiofiles
 import logging
 import os
 from models import ResponseStatus
+from routes.schemes.common import PathId
 from routes.schemes.data import processRequest
 from models.ProjectModel import ProjectModel
 from models.AssetModel import AssetModel
@@ -44,10 +46,29 @@ async def _write_upload_capped(file: UploadFile, path: str, settings: Settings) 
     return True
 
 
+def _load_and_split(controller: ProcessController, file_id: str, chunk_size: int, overlap_size: int):
+    """Parse a file and split it into chunks. Blocking: call it from a worker thread."""
+    content = controller.get_file_content(file_id=file_id)
+    if not content:
+        return None
+    return controller.process_file_content(
+        file_contant=content, file_id=file_id, chunk_size=chunk_size, overlap_size=overlap_size
+    )
+
+
+def _nlp_controller(request: Request) -> NLPController:
+    return NLPController(
+        vectordb_client=request.app.vectordb_client,
+        embedding_client=request.app.embedding_client,
+        generation_client=request.app.generation_client,
+        template_parser=request.app.template_parser,
+    )
+
+
 @data_router.post("/upload/{project_id}")
 async def upload_data(
     request: Request,
-    project_id: int,
+    project_id: PathId,
     file: UploadFile,
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
@@ -103,7 +124,7 @@ async def upload_data(
 @data_router.post("/process/{project_id}")
 async def process_endpoint(
     request: Request,
-    project_id: int,
+    project_id: PathId,
     process_request: processRequest,
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
@@ -115,12 +136,7 @@ async def process_endpoint(
         db, project_id=project_id, user_id=current_user.id, create_if_missing=True
     )
     asset_model = await AssetModel.create_instance(db_client=request.app.db_client)
-    nlp_Controller = NLPController(
-        vectordb_client=request.app.vectordb_client,
-        embedding_client=request.app.embedding_client,
-        generation_client=request.app.generation_client,
-        template_parser=request.app.template_parser,
-    )
+    nlp_Controller = _nlp_controller(request)
 
     project_file_ids = {}
 
@@ -156,50 +172,49 @@ async def process_endpoint(
             },
         )
 
+    # Text beyond this limit is cut off before embedding, so larger chunks would
+    # silently lose their tail. Split them smaller instead.
+    max_chunk_size = get_settings().INPUT_DAFAULT_MAX_CHARACTERS
+    if max_chunk_size and chunk_size > max_chunk_size:
+        chunk_size = max_chunk_size
+        overlap_size = min(overlap_size, chunk_size // 2)
+
     process_controller = ProcessController(project_id=str(project_id))
+    chunk_model = await ChunkModel.create_instance(db_client=request.app.db_client)
+    collection_name = nlp_Controller.create_collection_name(project_id=project.project_id)
     no_records = 0
     no_files = 0
-    chunk_model = await ChunkModel.create_instance(db_client=request.app.db_client)
-    if do_reset == 1:
-        _ = await reset_project_processing_state(
-            chunk_model=chunk_model,
-            vectordb_client=request.app.vectordb_client,
-            collection_name=nlp_Controller.create_collection_name(project_id=project.project_id),
-            project_id=project.project_id,
-        )
-        # Reindexing makes previously cached answers stale; drop the answer cache.
-        await request.app.vectordb_client.delete_collection(
-            collection_name=nlp_Controller.create_cache_collection_name(project_id=project.project_id),
-        )
+    skipped_files = []
+    reset_pending = do_reset == 1
 
     for asset_id, file_id in project_file_ids.items():
-        file_content = process_controller.get_file_content(file_id=file_id)
-        if file_content is None:
-            logger.error(f"error while process file_id{file_id}")
+        try:
+            file_chunks = await asyncio.to_thread(
+                _load_and_split, process_controller, file_id, chunk_size, overlap_size
+            )
+        except Exception:
+            logger.exception("Could not read file %s", file_id)
+            file_chunks = None
+        if not file_chunks:
+            # Missing, unreadable or empty: skip it rather than fail the other files.
+            logger.warning("No text extracted from file %s, skipping it", file_id)
+            skipped_files.append(file_id)
             continue
-        file_chunks = process_controller.process_file_content(
-            file_contant=file_content,
-            file_id=file_id,
-            chunk_size=chunk_size,
-            overlap_size=overlap_size,
-        )
-        if file_chunks is None or len(file_chunks) == 0:
-            return JSONResponse(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                content={
-                    "signal": ResponseStatus.FILE_PROCESS_FAILED.value,
-                },
-            )
 
-        if file_content is None or len(file_content) == 0:
-            return JSONResponse(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                content={"status": ResponseStatus.FILE_NOT_FOUND.value},
+        if reset_pending:
+            # Only once there is something to replace the old data with.
+            await reset_project_processing_state(
+                chunk_model=chunk_model,
+                vectordb_client=request.app.vectordb_client,
+                collection_name=collection_name,
+                project_id=project.project_id,
             )
+            reset_pending = False
 
+        # PostgreSQL text cannot hold NUL bytes, which some PDFs contain.
         file_chunks_records = [
             DataChunk(
-                chunk_text=chunk.page_content,
+                chunk_text=chunk.page_content.replace("\x00", ""),
                 chunk_metadata=chunk.metadata,
                 chunk_order=i + 1,
                 chunk_project_id=project.project_id,
@@ -208,14 +223,31 @@ async def process_endpoint(
             for i, chunk in enumerate(file_chunks)
         ]
 
-        no_records += await chunk_model.insert_many_chunks(chunks=file_chunks_records)
+        old_chunk_ids = await chunk_model.get_chunk_ids_by_asset_id(asset_id=asset_id)
+        no_records += await chunk_model.replace_asset_chunks(asset_id=asset_id, chunks=file_chunks_records)
+        await request.app.vectordb_client.delete_records(
+            collection_name=collection_name, record_ids=old_chunk_ids
+        )
         no_files += 1
+
+    if no_files == 0:
+        return JSONResponse(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            content={
+                "signal": ResponseStatus.FILE_PROCESS_FAILED.value,
+                "skipped_files": skipped_files,
+            },
+        )
+
+    # The project's text changed, so previously cached answers may be wrong.
+    await nlp_Controller.drop_answer_cache(project)
 
     return JSONResponse(
         content={
             "signal": ResponseStatus.FILE_PROCESS_SUCCESS.value,
             "inserted_chunks": no_records,
             "processed_files": no_files,
+            "skipped_files": skipped_files,
         }
     )
 
@@ -223,7 +255,7 @@ async def process_endpoint(
 @data_router.get("/files/{project_id}")
 async def list_files(
     request: Request,
-    project_id: int,
+    project_id: PathId,
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
@@ -280,7 +312,7 @@ async def list_files(
 @data_router.delete("/delete/{project_id}/{file_id}")
 async def delete_file(
     request: Request,
-    project_id: int,
+    project_id: PathId,
     file_id: str,
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
@@ -302,7 +334,15 @@ async def delete_file(
     # If the file was processed, its chunks reference the asset (FK). Delete them
     # first, otherwise deleting the asset raises a ForeignKeyViolation (500).
     chunk_model = await ChunkModel.create_instance(db_client=request.app.db_client)
+    nlp_controller = _nlp_controller(request)
+    chunk_ids = await chunk_model.get_chunk_ids_by_asset_id(asset_id=asset_record.asset_id)
     await chunk_model.delete_chunks_by_asset_id(asset_id=asset_record.asset_id)
+    await request.app.vectordb_client.delete_records(
+        collection_name=nlp_controller.create_collection_name(project_id=project.project_id),
+        record_ids=chunk_ids,
+    )
+    # Cached answers may quote the deleted file.
+    await nlp_controller.drop_answer_cache(project)
     deleted_asset = await asset_model.delete_asset_by_id(asset_id=asset_record.asset_id)
     if deleted_asset is None:
         return JSONResponse(
@@ -336,13 +376,17 @@ async def delete_file(
 @data_router.delete("/delete_all/{project_id}")
 async def delete_all_files(
     request: Request,
-    project_id: int,
+    project_id: PathId,
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    await get_project_for_user(
+    project = await get_project_for_user(
         db, project_id=project_id, user_id=current_user.id, create_if_missing=False
     )
+    # Vectors and cached answers live in their own tables, outside the project's cascade.
+    nlp_controller = _nlp_controller(request)
+    await nlp_controller.drop_answer_cache(project)
+    await nlp_controller.reset_vector_db_collection(project)
     project_model = await ProjectModel.create_instance(db_client=request.app.db_client)
     project = await project_model.delete_project_by_id(project_id=str(project_id))
     if project is None:
@@ -374,7 +418,7 @@ async def delete_all_files(
 @data_router.get("/file/{project_id}/{file_id}")
 async def get_file_info(
     request: Request,
-    project_id: int,
+    project_id: PathId,
     file_id: str,
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),

@@ -1,16 +1,33 @@
 from fastapi import APIRouter, Depends, Query, Request, status
 from fastapi.responses import JSONResponse
 
+from sqlalchemy.ext.asyncio import AsyncSession
+
 from helpers.auth_dependencies import get_current_user
+from helpers.db import get_db
 from models.ProjectModel import ProjectModel
 from models.enums.ResponseEnums import ResponseStatus
 from models.user_model import User
+from services.project_access import create_project_for_user
 
 
 projects_router = APIRouter(
     prefix="/api/v1/projects",
     tags=["api-v1", "projects"],
 )
+
+
+@projects_router.post("", status_code=status.HTTP_201_CREATED)
+async def create_project(
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    project = await create_project_for_user(db, user_id=current_user.id)
+    return {
+        "signal": ResponseStatus.PROJECT_CREATE_SUCCESS.value,
+        "project_id": project.project_id,
+        "project_uuid": str(project.project_uuid),
+    }
 
 
 @projects_router.get("")

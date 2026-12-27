@@ -19,6 +19,7 @@ from models.user_model import User
 from services.agent_service import detect_lang
 from services.project_access import get_project_for_user
 from sqlalchemy.ext.asyncio import AsyncSession
+from routes.schemes.common import PathId
 from routes.schemes.voice import TTSRequest
 
 
@@ -176,9 +177,9 @@ async def tts_endpoint(
 @voice_router.post("/chat/{project_id}")
 async def voice_chat_endpoint(
     request: Request,
-    project_id: int,
+    project_id: PathId,
     audio: UploadFile = File(...),
-    limit: int = Form(30),
+    limit: int = Form(30, ge=1, le=200),
     return_audio_base64: bool = Form(True),
     stream: bool = Form(False),
     language: Optional[str] = None,
