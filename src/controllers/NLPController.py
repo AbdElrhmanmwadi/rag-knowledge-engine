@@ -1,3 +1,4 @@
+import re
 import asyncio
 import uuid
 from typing import List
@@ -20,6 +21,21 @@ INDEX_BATCH_SIZE = 96
 
 # One indexing run at a time per project (the API is a single process).
 _index_locks: dict[int, asyncio.Lock] = {}
+
+def language_instruction(query: str) -> str:
+    """Name the answer's language outright, as the last thing the model reads.
+
+    "Reply in the user's language" alone is often ignored when the documents are
+    in another language: English questions about Arabic files got Arabic answers.
+    """
+    if re.search(r"[\u0621-\u064A]", query):
+        language = "Arabic"
+    elif query.isascii():
+        language = "English, or the question's own language if that is not English"
+    else:
+        language = "the language of the question"
+    return f"(Answer in {language}, unless the user asks for another language.)"
+
 
 class NLPController(BaseController):
     def __init__(self,vectordb_client,embedding_client,generation_client,template_parser):
@@ -337,7 +353,7 @@ class NLPController(BaseController):
         chat_history=[
         self.generation_client.constract_prompt(prompt=system_promit,role=self.generation_client.enums.SYSTEM.value),]
         chat_history.extend(self._build_history_messages(history))
-        full_prompt="\n\n".join([document_prompt, footer_prompt])
+        full_prompt="\n\n".join([document_prompt, footer_prompt, language_instruction(query)])
         logger.info(f"Generated full prompt with {len(document_prompts)} documents")
         return full_prompt,chat_history
 
