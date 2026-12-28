@@ -29,8 +29,16 @@ app = FastAPI()
 for _provider_error in (AIProviderUnavailable, openai.APIError, CohereApiError):
     app.add_exception_handler(_provider_error, provider_error_handler)
 
+class WebAppCORSMiddleware(CORSMiddleware):
+    """Also allows the deployed web app, the same address that emails link to."""
+
+    def is_allowed_origin(self, origin: str) -> bool:
+        # Settings are read per request because they must not load during import.
+        return super().is_allowed_origin(origin) or origin == get_settings().FRONTEND_BASE_URL.rstrip("/")
+
+
 app.add_middleware(
-  CORSMiddleware,
+  WebAppCORSMiddleware,
   allow_origins=["http://localhost:5173", "http://localhost:5174"],
   allow_credentials=True,
   allow_methods=["*"],
