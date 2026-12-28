@@ -250,6 +250,7 @@ async def test_empty_file_is_skipped_and_reset_keeps_data_when_nothing_was_read(
     before = await chunk_count(env, project)
     r = await process(env, project, file_id=empty, do_reset=1)
     assert r.status_code == 400
+    assert "empty or damaged" in r.json()["message"]
     assert await chunk_count(env, project) == before > 0
 
 

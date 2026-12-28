@@ -235,6 +235,7 @@ async def process_endpoint(
             status_code=status.HTTP_400_BAD_REQUEST,
             content={
                 "signal": ResponseStatus.FILE_PROCESS_FAILED.value,
+                "message": "No text could be read from this file. It may be empty or damaged.",
                 "skipped_files": skipped_files,
             },
         )
