@@ -54,10 +54,8 @@ class DataController(BaseController):
 
     def get_clean_file_name(self, orig_file_name: str):
 
-        # remove any special characters, except underscore and .
-        cleaned_file_name = re.sub(r'[^\w.]', '', orig_file_name.strip())
-
-        # replace spaces with underscore
-        cleaned_file_name = cleaned_file_name.replace(" ", "_")
-
-        return cleaned_file_name
+        # Spaces become underscores, so the name stays readable.
+        name = re.sub(r"\s+", "_", orig_file_name.strip())
+        stem, extension = os.path.splitext(re.sub(r"[^\w.-]", "", name))
+        # File systems allow 255 bytes and an Arabic letter takes two.
+        return stem[:100] + extension

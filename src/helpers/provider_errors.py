@@ -7,10 +7,18 @@ from helpers.streaming import is_rate_limit_error
 
 LIMIT_MESSAGE = "The AI service has reached its usage limit. Please try again later."
 DOWN_MESSAGE = "The AI service is not available right now. Please try again later."
+CUT_OFF_MESSAGE = "The answer was cut off. Please try again."
 
 
 class AIProviderUnavailable(Exception):
     """Raised to the client as a 503 with a message that says what is wrong."""
+
+
+class AnswerCutOff(AIProviderUnavailable):
+    """The provider's stream stopped before it said the answer was finished."""
+
+    def __init__(self) -> None:
+        super().__init__(CUT_OFF_MESSAGE)
 
 
 def provider_error_message(exc: BaseException) -> str | None:

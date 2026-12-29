@@ -3,6 +3,8 @@ from types import SimpleNamespace
 
 import pytest
 
+from controllers.DataController import DataController
+from helpers.provider_errors import AnswerCutOff
 from stores.LLMEnum import DocumentTypeEnum
 from stores.llm.providers.LLMProviderFactory import LLMProviderFactory
 from stores.Vectordb.provider.QdrantDBProvider import QdrantDBProvider
@@ -63,3 +65,47 @@ async def test_qdrant_build_and_swap(tmp_path):
     assert (await db.search_by_vector("live", [0.0, 1.0], 1))[0].text == "b"
     await db.delete_records("live", [3])
     assert await db.get_indexed_chunk_ids("live") == {2}
+
+
+def _openai_stream(*parts):
+    return [
+        SimpleNamespace(usage=None, choices=[SimpleNamespace(delta=SimpleNamespace(content=text), finish_reason=reason)])
+        for text, reason in parts
+    ]
+
+
+def _cohere_stream(*parts):
+    return [
+        SimpleNamespace(event_type="stream-end" if reason else "text-generation", text=text, response=None)
+        for text, reason in parts
+    ]
+
+
+@pytest.mark.parametrize("name, stream", [("OPENAI", _openai_stream), ("COHERE", _cohere_stream)])
+def test_a_stream_that_stops_early_is_an_error(config, name, stream):
+    provider = LLMProviderFactory(config).create(name)
+    provider.set_generation_model("m")
+    events = []
+    provider.client = SimpleNamespace(
+        chat_stream=lambda **_: events,
+        chat=SimpleNamespace(completions=SimpleNamespace(create=lambda **_: events)),
+    )
+
+    events[:] = stream(("about 144", None), (" thousand", None), (None, "stop"))
+    assert "".join(provider.genarate_text_stream("q")) == "about 144 thousand"
+
+    events[:] = stream(("about 144", None))
+    received = provider.genarate_text_stream("q")
+    assert next(received) == "about 144"
+    with pytest.raises(AnswerCutOff):
+        next(received)
+
+
+@pytest.mark.parametrize("name, saved", [
+    ("My report 2.0.pdf", "My_report_2.0.pdf"),
+    ("المسجد الأقصى.txt", "المسجد_الأقصى.txt"),
+    ("../../etc/pass wd", "....etcpass_wd"),
+    ("ك" * 300 + ".pdf", "ك" * 100 + ".pdf"),
+])
+def test_uploaded_file_names_stay_readable(name, saved):
+    assert DataController().get_clean_file_name(name) == saved
