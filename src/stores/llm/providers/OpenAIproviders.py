@@ -4,6 +4,7 @@ import logging
 from stores.LLMEnum import OpenAIEnums
 from stores.LLMinterface import LLMInterface
 from helpers.observability import traceable, add_llm_run_metadata, reduce_stream_chunks
+from helpers.provider_errors import AnswerCutOff
 from helpers.streaming import open_stream_with_retry
 from typing import List,Union
 class OpenAIprovider(LLMInterface):
@@ -137,6 +138,7 @@ class OpenAIprovider(LLMInterface):
                 raise
             stream = open_stream_with_retry(lambda: open_stream(False), logger=self.logger)
 
+        finished = False
         for chunk in stream:
             choices = getattr(chunk, "choices", None)
             if choices:
@@ -144,9 +146,13 @@ class OpenAIprovider(LLMInterface):
                 content = getattr(delta, "content", None) if delta else None
                 if content:
                     yield {"text": content}
+                finished = finished or bool(getattr(choices[0], "finish_reason", None))
             usage = self._usage_metadata(chunk)
             if usage:
                 yield {"usage_metadata": usage}
+        # A dropped connection can end the stream quietly, half way through a sentence.
+        if not finished:
+            raise AnswerCutOff()
 
     @staticmethod
     def _usage_metadata(response):
@@ -171,7 +177,7 @@ class OpenAIprovider(LLMInterface):
             return None
         response =self.client.embeddings.create(
             model=self.embedding_model_id,
-            input=[text] if isinstance(text, str) else [self.process_text(t) for t in text]
+            input=[self.process_text(text)] if isinstance(text, str) else [self.process_text(t) for t in text]
         )
         if response is None or response.data is None or len(response.data) == 0:
             self.logger.error("Error while embedding text with openai")

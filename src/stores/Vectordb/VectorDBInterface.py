@@ -30,6 +30,18 @@ class VectorDBInterface(ABC):
         pass
 
     @abstractmethod
+    def replace_collection(self, source_name: str, target_name: str):
+        """Make source_name the new target_name, replacing the old one."""
+
+    @abstractmethod
+    def get_indexed_chunk_ids(self, collection_name: str) -> set[int]:
+        """Ids of the chunks that already have a vector in the collection."""
+
+    @abstractmethod
+    def delete_records(self, collection_name: str, record_ids: list) -> None:
+        """Remove the vectors of the given chunks."""
+
+    @abstractmethod
     def create_collection(self, collection_name: str, 
                                 embedding_size: int,
                                 do_reset: bool = False):

@@ -7,6 +7,7 @@ from helpers.auth_dependencies import get_current_user
 from helpers.db import get_db
 from models.enums.ResponseEnums import ResponseStatus
 from models.user_model import User
+from routes.schemes.common import PathId
 from routes.schemes.translation import TranslationFileRequest
 from services.project_access import get_project_for_user, get_translation_job_for_user
 
@@ -67,7 +68,7 @@ async def translate_file(
 @translation_router.get("/status/{job_id}")
 async def get_translation_status(
     request: Request,
-    job_id: int,
+    job_id: PathId,
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
@@ -98,7 +99,7 @@ async def get_translation_status(
 @translation_router.get("/download/{job_id}")
 async def download_translated_file(
     request: Request,
-    job_id: int,
+    job_id: PathId,
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):

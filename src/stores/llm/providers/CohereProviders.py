@@ -5,9 +5,10 @@ import cohere
 
 import logging
 
-from stores.LLMEnum import CohereEnums
+from stores.LLMEnum import CohereEnums, DocumentTypeEnum
 from stores.LLMinterface import LLMInterface
 from helpers.observability import traceable, add_llm_run_metadata, reduce_stream_chunks
+from helpers.provider_errors import AnswerCutOff
 from helpers.streaming import open_stream_with_retry
 from typing import List,Union
 class CoHereProvider(LLMInterface):
@@ -122,14 +123,19 @@ class CoHereProvider(LLMInterface):
             ),
             logger=self.logger,
         )
+        finished = False
         for event in stream:
             event_type = getattr(event, "event_type", None)
             if event_type == "text-generation" and getattr(event, "text", None):
                 yield {"text": event.text}
             elif event_type == "stream-end":
+                finished = True
                 usage = self._usage_metadata(getattr(event, "response", None))
                 if usage:
                     yield {"usage_metadata": usage}
+        # A dropped connection can end the stream quietly, half way through a sentence.
+        if not finished:
+            raise AnswerCutOff()
 
     @staticmethod
     def _usage_metadata(response):
@@ -185,7 +191,7 @@ class CoHereProvider(LLMInterface):
                     self.logger.error("embedding model for OpenAI was not set ")
                     return None
         input_type=CohereEnums.DOCUMENT.value 
-        if document_type == CohereEnums.QUERY.value:
+        if document_type == DocumentTypeEnum.QUERY.value:
                 input_type=CohereEnums.QUERY.value
         response =self.client.embed(
                 model=self.embedding_model_id,

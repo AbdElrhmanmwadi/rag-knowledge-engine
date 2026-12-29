@@ -1,10 +1,12 @@
+import re
 import asyncio
-import os
+import uuid
 from typing import List
 
 from models.db_schemes.minirag.scheme.project import Project
 from models.db_schemes.minirag.scheme.data_chunk import DataChunk
 from stores.LLMEnum import DocumentTypeEnum
+from helpers.provider_errors import raise_if_provider_unavailable
 from helpers.observability import traceable
 from helpers.streaming import aiter_in_thread
 
@@ -13,6 +15,27 @@ import json
 import logging
 
 logger = logging.getLogger(__name__)
+
+# Cohere accepts at most 96 texts per embedding request.
+INDEX_BATCH_SIZE = 96
+
+# One indexing run at a time per project (the API is a single process).
+_index_locks: dict[int, asyncio.Lock] = {}
+
+def language_instruction(query: str) -> str:
+    """Name the answer's language outright, as the last thing the model reads.
+
+    "Reply in the user's language" alone is often ignored when the documents are
+    in another language: English questions about Arabic files got Arabic answers.
+    """
+    if re.search(r"[\u0621-\u064A]", query):
+        language = "Arabic"
+    elif query.isascii():
+        language = "English, or the question's own language if that is not English"
+    else:
+        language = "the language of the question"
+    return f"(Answer in {language}, unless the user asks for another language.)"
+
 
 class NLPController(BaseController):
     def __init__(self,vectordb_client,embedding_client,generation_client,template_parser):
@@ -33,24 +56,73 @@ class NLPController(BaseController):
             collection_info =  await self.vectordb_client.get_collection_info(collection_name=collection_name)
 
             return  json.loads(json.dumps(collection_info, default=lambda x: x.__dict__))    
-    async def index_into_vectordb(self,project:Project,chunks:List[DataChunk],do_reset:bool=False):
-            collection_name = self.create_collection_name(project_id= project.project_id)
+    async def index_into_vectordb(self,project:Project,chunks:List[DataChunk],collection_name:str=None) -> bool:
+            """Embed the chunks and insert them. Returns False if any of them was not stored."""
+            collection_name = collection_name or self.create_collection_name(project_id= project.project_id)
             texts=[c.chunk_text for c in chunks]
             metadata=[c.chunk_metadata for c in chunks]
             record_ids=[c.chunk_id for c in chunks]  # Extract integer chunk_ids
-            # all text will be embedded once
-            vectors=self.embedding_client.embed_text(text=texts,document_type=DocumentTypeEnum.DOCUMENT.value)
-            # embedding text one by one 
-
-            # vectors=[
-            #     self.embedding_client.embed_text(text=text,document_type=DocumentTypeEnum.DOCUMENT.value)
-            #     for text in texts
-            # ]
-            _= await self.vectordb_client.create_collection(collection_name=collection_name,embedding_size=self.embedding_client.embedding_size,do_reset=do_reset)
-
-            _= await self.vectordb_client.insert_many(collection_name=collection_name,
+            vectors=await asyncio.to_thread(
+                self.embedding_client.embed_text,text=texts,document_type=DocumentTypeEnum.DOCUMENT.value
+            )
+            if not vectors or len(vectors)!=len(texts):
+                logger.error("Embedding returned %s vectors for %s chunks", len(vectors or []), len(texts))
+                return False
+            return await self.vectordb_client.insert_many(collection_name=collection_name,
                                             texts=texts,vectors=vectors,metadata=metadata,record_ids=record_ids)
-            return True
+
+    async def index_project(self, project: Project, chunk_model, do_reset: bool = False) -> int | None:
+            """Bring the project's vector collection up to date with its chunks.
+
+            Without do_reset only chunks that have no vector yet are embedded. With it
+            (or when there is no collection) a new collection is built on the side and
+            swapped in once complete, so searches keep working on the old one and a
+            failure half way never leaves a partial index.
+
+            Returns the number of indexed chunks, or None when indexing failed.
+            """
+            live_name = self.create_collection_name(project_id=project.project_id)
+            async with _index_locks.setdefault(project.project_id, asyncio.Lock()):
+                rebuild = do_reset or not await self.vectordb_client.is_collection_existed(collection_name=live_name)
+                target_name = f"{live_name}_build" if rebuild else live_name
+                indexed = set() if rebuild else await self.vectordb_client.get_indexed_chunk_ids(collection_name=live_name)
+                count = 0
+                try:
+                    if rebuild:
+                        # do_reset clears whatever an interrupted earlier build left behind.
+                        await self.vectordb_client.create_collection(
+                            collection_name=target_name,
+                            embedding_size=self.embedding_client.embedding_size,
+                            do_reset=True,
+                        )
+                    after_id = 0
+                    while page := await chunk_model.get_chunks_after(
+                        project_id=project.project_id, after_chunk_id=after_id, limit=INDEX_BATCH_SIZE
+                    ):
+                        after_id = page[-1].chunk_id
+                        chunks = [c for c in page if c.chunk_id not in indexed]
+                        if not chunks:
+                            continue
+                        if not await self.index_into_vectordb(project=project, chunks=chunks, collection_name=target_name):
+                            raise RuntimeError("the vector store rejected a batch")
+                        count += len(chunks)
+                    await self.vectordb_client.create_vector_index(collection_name=target_name)
+                    if rebuild:
+                        await self.vectordb_client.replace_collection(source_name=target_name, target_name=live_name)
+                except Exception as exc:
+                    logger.exception("Indexing project %s failed after %s chunks", project.project_id, count)
+                    if rebuild:
+                        await self.vectordb_client.delete_collection(collection_name=target_name)
+                    raise_if_provider_unavailable(exc)
+                    return None
+                # Cached answers were produced from the previous index.
+                await self.drop_answer_cache(project)
+                return count
+
+    async def drop_answer_cache(self, project: Project) -> None:
+            await self.vectordb_client.delete_collection(
+                collection_name=self.create_cache_collection_name(project)
+            )
     @traceable(run_type="chain", name="condense_query")
     async def condense_query(self, query: str, history: list = None) -> str:
         """Rewrite a follow-up question into a standalone one using chat history.
@@ -86,7 +158,8 @@ class NLPController(BaseController):
             "Standalone question:"
         )
         try:
-            result = self.generation_client.genarate_text(
+            result = await asyncio.to_thread(
+                self.generation_client.genarate_text,
                 prompt=instruction, max_output_tokens=128, chat_history=[]
             )
         except Exception as e:
@@ -104,7 +177,7 @@ class NLPController(BaseController):
             # Reuse a precomputed query embedding when the caller already has one
             # (e.g. the answer-cache lookup embedded the same query moments ago).
             if query_vector is None:
-                vectors=self.embedding_client.embed_text(text=text,document_type=DocumentTypeEnum.QUERY.value)
+                vectors=await asyncio.to_thread(self.embedding_client.embed_text,text=text,document_type=DocumentTypeEnum.QUERY.value)
                 if not vectors or len(vectors)==0:
                     return False
                 if isinstance(vectors,list) and len(vectors)>0:
@@ -123,13 +196,15 @@ class NLPController(BaseController):
             if rerank_enabled and search_results:
                 search_results = await self._rerank_results(query=text, documents=search_results, top_n=limit)
             return search_results
-    def create_cache_collection_name(self, project_id: str):
-        return f"cache_{self.embedding_client.embedding_size}_{project_id}".strip()
+    def create_cache_collection_name(self, project: Project):
+        # Keyed by the project's UUID, not its id: ids can be reused after a project is
+        # deleted, and a new owner must never see the previous owner's answers.
+        return f"cache_{self.embedding_client.embedding_size}_{uuid.UUID(str(project.project_uuid)).hex}"
 
-    def _embed_query(self, query: str):
+    async def _embed_query(self, query: str):
         """Embed a query string, returning a single vector or None on failure."""
-        vectors = self.embedding_client.embed_text(
-            text=query, document_type=DocumentTypeEnum.QUERY.value
+        vectors = await asyncio.to_thread(
+            self.embedding_client.embed_text, text=query, document_type=DocumentTypeEnum.QUERY.value
         )
         if not vectors or len(vectors) == 0:
             return None
@@ -149,10 +224,10 @@ class NLPController(BaseController):
             logger.warning("Vector backend does not support answer caching; skipping lookup")
             return None, None
         # Embed first (even if the cache is empty) so the vector can be reused.
-        query_vector = self._embed_query(query)
+        query_vector = await self._embed_query(query)
         if query_vector is None:
             return None, None
-        cache_name = self.create_cache_collection_name(project_id=project.project_id)
+        cache_name = self.create_cache_collection_name(project)
         if not await self.vectordb_client.is_collection_existed(collection_name=cache_name):
             return None, query_vector
         results = await self.vectordb_client.search_by_vector(
@@ -167,10 +242,10 @@ class NLPController(BaseController):
         """Persist a (question -> answer) pair into the project's answer cache."""
         if not hasattr(self.vectordb_client, "cache_insert"):
             return False
-        query_vector = self._embed_query(query)
+        query_vector = await self._embed_query(query)
         if query_vector is None:
             return False
-        cache_name = self.create_cache_collection_name(project_id=project.project_id)
+        cache_name = self.create_cache_collection_name(project)
         await self.vectordb_client.create_cache_collection(
             collection_name=cache_name,
             embedding_size=self.embedding_client.embedding_size,
@@ -278,7 +353,7 @@ class NLPController(BaseController):
         chat_history=[
         self.generation_client.constract_prompt(prompt=system_promit,role=self.generation_client.enums.SYSTEM.value),]
         chat_history.extend(self._build_history_messages(history))
-        full_prompt="\n\n".join([document_prompt, footer_prompt])
+        full_prompt="\n\n".join([document_prompt, footer_prompt, language_instruction(query)])
         logger.info(f"Generated full prompt with {len(document_prompts)} documents")
         return full_prompt,chat_history
 
@@ -290,7 +365,8 @@ class NLPController(BaseController):
             return None,None,None
         full_prompt,chat_history = built
         try:
-            answer = self.generation_client.genarate_text(
+            answer = await asyncio.to_thread(
+                self.generation_client.genarate_text,
                 prompt=full_prompt,
                 chat_history=chat_history,
                 max_output_tokens=None,
@@ -301,6 +377,7 @@ class NLPController(BaseController):
             )
         except Exception as e:
             logger.error(f"Error generating text: {str(e)}")
+            raise_if_provider_unavailable(e)
             answer = None
         return answer,full_prompt,chat_history
 

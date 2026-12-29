@@ -1,11 +1,14 @@
 from .providers.LibreTranslateProvider import LibreTranslateProvider
+from .providers.LLMTranslateProvider import LLMTranslateProvider
 
 
 class TranslationProviderFactory:
     def __init__(self, config):
         self.config = config
 
-    def create(self, provider: str):
+    def create(self, provider: str, generation_client=None):
+        if provider == "LLM":
+            return LLMTranslateProvider(generation_client)
         if provider == "LIBRETRANSLATE":
             return LibreTranslateProvider(
                 api_key=self.config.TRANSLATION_API_KEY,

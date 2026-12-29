@@ -38,6 +38,51 @@ class QdrantDBProvider(VectorDBInterface):
 
 
 
+    async def replace_collection(self, source_name: str, target_name: str):
+        # Qdrant cannot rename a collection, so copy the finished build over.
+        params = self.client.get_collection(source_name).config.params.vectors
+        await self.delete_collection(collection_name=target_name)
+        self.client.create_collection(collection_name=target_name, vectors_config=params)
+        offset = None
+        while True:
+            points, offset = self.client.scroll(
+                collection_name=source_name, limit=256, offset=offset, with_vectors=True
+            )
+            if points:
+                self.client.upsert(
+                    collection_name=target_name,
+                    points=[
+                        models.PointStruct(id=p.id, vector=p.vector, payload=p.payload) for p in points
+                    ],
+                )
+            if offset is None:
+                break
+        await self.delete_collection(collection_name=source_name)
+
+    async def create_vector_index(self, collection_name: str):
+        # Qdrant maintains its own HNSW index.
+        return False
+
+    async def get_indexed_chunk_ids(self, collection_name: str) -> set[int]:
+        if not await self.is_collection_existed(collection_name=collection_name):
+            return set()
+        ids, offset = set(), None
+        while True:
+            points, offset = self.client.scroll(
+                collection_name=collection_name, limit=1000, offset=offset,
+                with_payload=False, with_vectors=False,
+            )
+            ids.update(p.id for p in points)
+            if offset is None:
+                return ids
+
+    async def delete_records(self, collection_name: str, record_ids: list) -> None:
+        if record_ids and await self.is_collection_existed(collection_name=collection_name):
+            self.client.delete(
+                collection_name=collection_name,
+                points_selector=models.PointIdsList(points=list(record_ids)),
+            )
+
     async def create_collection(self, collection_name: str, 
                                 embedding_size: int,
                                 do_reset: bool = False):

@@ -48,7 +48,7 @@ class PGVectorDBProvider(VectorDBInterface):
         async with self.db_client() as session:
             async with session.begin():
                 list_tbl = sql_text('SELECT tablename FROM pg_tables WHERE tablename LIKE :prefix')
-                results = await session.execute(list_tbl, {"prefix": self.pgvector_table_prefix})
+                results = await session.execute(list_tbl, {"prefix": r"collection\_%"})
                 records = results.scalars().all()
         
         return records
@@ -65,11 +65,11 @@ class PGVectorDBProvider(VectorDBInterface):
                 count_sql = sql_text(f'SELECT COUNT(*) FROM {collection_name}')
 
                 table_info = await session.execute(table_info_sql, {"collection_name": collection_name})
-                record_count = await session.execute(count_sql)
-
                 table_data = table_info.fetchone()
                 if not table_data:
+                    # Not indexed yet: counting a table that does not exist would raise.
                     return None
+                record_count = await session.execute(count_sql)
                 
                 return {
                     "table_info": {
@@ -91,6 +91,30 @@ class PGVectorDBProvider(VectorDBInterface):
                 await session.commit()
         
         return True
+    async def replace_collection(self, source_name: str, target_name: str):
+        """Swap a freshly built table in for the live one, in a single transaction."""
+        async with self.db_client() as session:
+            async with session.begin():
+                await session.execute(sql_text(f'DROP TABLE IF EXISTS {target_name}'))
+                await session.execute(sql_text(f'ALTER TABLE {source_name} RENAME TO {target_name}'))
+                await session.execute(sql_text(
+                    f'ALTER INDEX IF EXISTS {self.default_index_name(source_name)} '
+                    f'RENAME TO {self.default_index_name(target_name)}'
+                ))
+
+    async def get_indexed_chunk_ids(self, collection_name: str) -> set[int]:
+        if not await self.is_collection_existed(collection_name=collection_name):
+            return set()
+        async with self.db_client() as session:
+            result = await session.execute(sql_text(
+                f'SELECT {PgVectorTableSchemeEnums.CHUNK_ID.value} FROM {collection_name}'
+            ))
+            return set(result.scalars().all())
+
+    async def delete_records(self, collection_name: str, record_ids: list) -> None:
+        # Nothing to do: the chunk_id foreign key is ON DELETE CASCADE.
+        return None
+
     async def create_collection(self, collection_name: str,
                                       embedding_size: int,
                                       do_reset: bool = False):
@@ -325,13 +349,27 @@ class PGVectorDBProvider(VectorDBInterface):
         vector = "[" + ",".join([ str(v) for v in vector ]) + "]"
         async with self.db_client() as session:
             async with session.begin():
-                search_sql = sql_text(f'SELECT {PgVectorTableSchemeEnums.TEXT.value} as text, 1 - ({PgVectorTableSchemeEnums.VECTOR.value} <=> :vector) as score, {PgVectorTableSchemeEnums.METADATA.value} as metadata '
-                                      f' FROM {collection_name}'
-                                      ' ORDER BY score DESC '
-                                      f'LIMIT {limit}'
-                                      )
-                
-                result = await session.execute(search_sql, {"vector": vector})
+                # An HNSW scan returns at most ef_search rows (40 by default), so raise
+                # it when more results are requested. The setting ends with the transaction.
+                await session.execute(
+                    sql_text("SELECT set_config('hnsw.ef_search', :ef_search, true)"),
+                    {"ef_search": str(min(max(40, limit * 2), 1000))},
+                )
+                # Sorting by the bare distance expression (not by the computed score) is
+                # what lets PostgreSQL use the vector index.
+                if self.distance_method == PgVectorDistanceMethodEnums.DOT.value:
+                    distance = f'{PgVectorTableSchemeEnums.VECTOR.value} <#> :vector'
+                    score = f'-({distance})'
+                else:
+                    distance = f'{PgVectorTableSchemeEnums.VECTOR.value} <=> :vector'
+                    score = f'1 - ({distance})'
+                search_sql = sql_text(
+                    f'SELECT {PgVectorTableSchemeEnums.TEXT.value} as text, {score} as score, '
+                    f'{PgVectorTableSchemeEnums.METADATA.value} as metadata '
+                    f'FROM {collection_name} ORDER BY {distance} LIMIT :limit'
+                )
+
+                result = await session.execute(search_sql, {"vector": vector, "limit": limit})
 
                 records = result.fetchall()
 

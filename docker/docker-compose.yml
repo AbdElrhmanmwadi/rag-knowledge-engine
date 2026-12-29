@@ -16,8 +16,9 @@ services:
     env_file:
       - ./env/.env.app
       - ./env/.env
+    # Local access only (development, Android emulator). Everyone else goes through Nginx.
     ports:
-      - "8000:8000"
+      - "127.0.0.1:8000:8000"
     volumes:
       - rag_storage:/data/rag
     healthcheck:
@@ -80,17 +81,6 @@ services:
       - backend
     restart: always
 
-  mongodb:
-    image: mongo:7-jammy
-    container_name: mongodb
-    env_file:
-      - ./env/.env.mongo
-    volumes:
-      - mongodata:/data/db
-    networks:
-      - backend
-    restart: always
-
   qdrant:
     image: qdrant/qdrant:v1.12.4
     container_name: qdrant
@@ -107,7 +97,7 @@ services:
     user: "0:0"
     command: --load-only ar,en --req-limit 100
     ports:
-      - "5000:5000"
+      - "127.0.0.1:5000:5000"
     dns:
       - 1.1.1.1
       - 8.8.8.8
@@ -183,7 +173,6 @@ networks:
 
 
 volumes:
-  mongodata:
   pgvector_data:
   qdrant_data:
   libretranslate_models:

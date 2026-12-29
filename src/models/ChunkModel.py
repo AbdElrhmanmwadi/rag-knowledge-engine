@@ -1,4 +1,4 @@
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 
 from models.db_schemes.minirag.scheme import DataChunk
 
@@ -39,34 +39,58 @@ class ChunkModel(BaseDataModel):
                     session.add_all(batch)
         return len(chunks)
     
+    async def replace_asset_chunks(self, asset_id: int, chunks: list) -> int:
+        """Swap a file's chunks for a new set in one transaction.
+
+        Processing the same file twice therefore never duplicates its chunks, and a
+        failed insert leaves the previous ones untouched.
+        """
+        async with self.db_client() as session:
+            async with session.begin():
+                await session.execute(delete(DataChunk).where(DataChunk.chunk_asset_id == asset_id))
+                session.add_all(chunks)
+        return len(chunks)
+
     async def delete_chunks_by_project_id(self, project_id: str):
         async with self.db_client() as session:
             async with session.begin():
-                query = select(DataChunk).where(DataChunk.chunk_project_id == project_id)
-                result = await session.execute(query)
-                chunks_to_delete = result.scalars().all()
-                for chunk in chunks_to_delete:
-                    await session.delete(chunk)
-                await session.commit()
-        return len(chunks_to_delete)
+                result = await session.execute(
+                    delete(DataChunk).where(DataChunk.chunk_project_id == project_id)
+                )
+        return result.rowcount
 
     async def delete_chunks_by_asset_id(self, asset_id: int):
         # A processed file's chunks reference its asset (FK), so they must be removed
         # before the asset itself can be deleted.
         async with self.db_client() as session:
             async with session.begin():
-                query = select(DataChunk).where(DataChunk.chunk_asset_id == asset_id)
-                result = await session.execute(query)
-                chunks_to_delete = result.scalars().all()
-                for chunk in chunks_to_delete:
-                    await session.delete(chunk)
-                await session.commit()
-        return len(chunks_to_delete)
-    
+                result = await session.execute(
+                    delete(DataChunk).where(DataChunk.chunk_asset_id == asset_id)
+                )
+        return result.rowcount
+
+    async def get_chunk_ids_by_asset_id(self, asset_id: int) -> list[int]:
+        async with self.db_client() as session:
+            result = await session.execute(
+                select(DataChunk.chunk_id).where(DataChunk.chunk_asset_id == asset_id)
+            )
+            return list(result.scalars().all())
+
+    async def get_chunks_after(self, project_id: int, after_chunk_id: int = 0, limit: int = 100):
+        """Next chunks in id order. Unlike OFFSET paging, this cannot skip or repeat rows."""
+        async with self.db_client() as session:
+            result = await session.execute(
+                select(DataChunk)
+                .where(DataChunk.chunk_project_id == project_id, DataChunk.chunk_id > after_chunk_id)
+                .order_by(DataChunk.chunk_id)
+                .limit(limit)
+            )
+            return result.scalars().all()
+
     async def get_chunks_by_project_id(self, project_id: str,page_number:int=1,page_size:int=10):
         async with self.db_client() as session:
             async with session.begin():
-                query = select(DataChunk).where(DataChunk.chunk_project_id == project_id).offset((page_number-1)*page_size).limit(page_size)
+                query = select(DataChunk).where(DataChunk.chunk_project_id == project_id).order_by(DataChunk.chunk_id).offset((page_number-1)*page_size).limit(page_size)
                 result = await session.execute(query)
                 chunks = result.scalars().all()
             return chunks

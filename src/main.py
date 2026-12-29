@@ -2,13 +2,17 @@ import asyncio
 import logging
 import os
 
+import openai
+from cohere.core.api_error import ApiError as CohereApiError
 from fastapi import FastAPI
 from controllers.VoiceController import VoiceController
 from routes import agent, auth_router, base, data, feedback, nlp, projects, translation_router, voice
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.ext.asyncio import create_async_engine, AsyncSession
 from helpers.config import get_settings
+from helpers.db import to_asyncpg_url
 from helpers.observability import configure_langsmith
+from helpers.provider_errors import AIProviderUnavailable, provider_error_handler
 from stores.llm.providers.LLMProviderFactory import LLMProviderFactory
 from stores.llm.voice import VoiceProviderFactory
 
@@ -21,8 +25,20 @@ from prometheus_fastapi_instrumentator import Instrumentator
 
 app = FastAPI()
 
+# AI provider out of quota or down: a clear 503 instead of a bare 500.
+for _provider_error in (AIProviderUnavailable, openai.APIError, CohereApiError):
+    app.add_exception_handler(_provider_error, provider_error_handler)
+
+class WebAppCORSMiddleware(CORSMiddleware):
+    """Also allows the deployed web app, the same address that emails link to."""
+
+    def is_allowed_origin(self, origin: str) -> bool:
+        # Settings are read per request because they must not load during import.
+        return super().is_allowed_origin(origin) or origin == get_settings().FRONTEND_BASE_URL.rstrip("/")
+
+
 app.add_middleware(
-  CORSMiddleware,
+  WebAppCORSMiddleware,
   allow_origins=["http://localhost:5173", "http://localhost:5174"],
   allow_credentials=True,
   allow_methods=["*"],
@@ -56,8 +72,7 @@ async def startup_event():
     # Railway توفر DATABASE_URL تلقائياً, أو استخدم المتغيرات اليدوية
     database_url = os.getenv('DATABASE_URL')
     if database_url:
-        # تحويل postgres إلى postgresql+asyncpg إذا لزم الحال
-        postgres_conn = database_url.replace('postgres://', 'postgresql+asyncpg://')
+        postgres_conn = to_asyncpg_url(database_url)
     else:
         postgres_conn = f"postgresql+asyncpg://{settings.POSTGRES_USERNAME}:{settings.POSTGRES_PASSWORD}@{settings.POSTGRES_HOST}:{settings.POSTGRES_PORT}/{settings.POSTGRES_DB}"
     
@@ -76,7 +91,9 @@ async def startup_event():
     app.embedding_client = LLM_Provider_Factory.create(provider=settings.EMBEDDING_BACKEND)
     app.embedding_client.set_embedding_model(model_id=settings.EMBEDDING_MODEL_ID,
                                              embedding_size=settings.EMBEDDING_MODEL_SIZE)
-    app.translation_provider = translation_provider_factory.create(provider=settings.TRANSLATION_ENGINE)
+    app.translation_provider = translation_provider_factory.create(
+        provider=settings.TRANSLATION_ENGINE, generation_client=app.generation_client
+    )
     
     app.vectordb_client = vectordb_provider_factory.create(provider=settings.VECTOR_DB_BACKEND)
     if app.vectordb_client is None:

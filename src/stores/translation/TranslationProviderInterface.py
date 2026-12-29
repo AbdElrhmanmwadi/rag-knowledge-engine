@@ -1,3 +1,4 @@
+import os
 from abc import ABC, abstractmethod
 from typing import Optional
 
@@ -9,6 +10,10 @@ class TranslationProviderInterface(ABC):
     Defines the contract that all translation provider implementations must follow.
     Supports auto-detection of source language (source_lang=None) with explicit target language.
     """
+
+    def output_extension(self, filename: str) -> str:
+        """Extension of the file `translate_file` returns."""
+        return os.path.splitext(filename)[1]
 
     @abstractmethod
     async def translate_text(

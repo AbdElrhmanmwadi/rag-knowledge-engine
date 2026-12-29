@@ -291,6 +291,16 @@ Success response:
 
 Use this when API requests fail with `401` because the access token expired.
 
+Refresh tokens rotate: every call returns a **new** `refresh_token` that must replace the
+stored one. The previous token stays valid for 60 more seconds, so a lost response or two
+parallel refreshes do not sign the user out. Only SHA-256 digests are stored server-side.
+
+### Rate limits
+
+Too many attempts return `429` with a `Retry-After` header (seconds): 10 failed logins per
+account and address in 15 minutes, 5 password-reset requests per email per hour, plus wider
+per-address limits on every auth endpoint.
+
 ### Logout
 
 ```http

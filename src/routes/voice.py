@@ -9,6 +9,7 @@ import aiofiles
 from fastapi import APIRouter, Depends, File, Form, Request, UploadFile, status
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 
+from helpers.provider_errors import provider_error_message, raise_if_provider_unavailable
 from controllers.NLPController import NLPController
 from helpers.auth_dependencies import get_current_user
 from helpers.config import Settings, get_settings
@@ -19,6 +20,7 @@ from models.user_model import User
 from services.agent_service import detect_lang
 from services.project_access import get_project_for_user
 from sqlalchemy.ext.asyncio import AsyncSession
+from routes.schemes.common import PathId
 from routes.schemes.voice import TTSRequest
 
 
@@ -176,9 +178,9 @@ async def tts_endpoint(
 @voice_router.post("/chat/{project_id}")
 async def voice_chat_endpoint(
     request: Request,
-    project_id: int,
+    project_id: PathId,
     audio: UploadFile = File(...),
-    limit: int = Form(30),
+    limit: int = Form(30, ge=1, le=200),
     return_audio_base64: bool = Form(True),
     stream: bool = Form(False),
     language: Optional[str] = None,
@@ -227,9 +229,9 @@ async def voice_chat_endpoint(
                 except asyncio.TimeoutError:
                     logger.warning("Voice chat STT timed out (stream) for project_id=%s", project_id)
                     yield sse("error", {"detail": f"Speech-to-text exceeded {app_settings.STT_TIMEOUT_SECONDS} seconds"})
-                except Exception:
+                except Exception as exc:
                     logger.exception("Voice chat stream failed for project_id=%s", project_id)
-                    yield sse("error", {"detail": "Voice chat failed"})
+                    yield sse("error", {"detail": provider_error_message(exc) or "Voice chat failed"})
                 finally:
                     try:
                         if os.path.exists(audio_path):
@@ -320,9 +322,10 @@ async def voice_chat_endpoint(
                 "message": f"Speech-to-text exceeded {app_settings.STT_TIMEOUT_SECONDS} seconds",
             },
         )
-    except Exception:
+    except Exception as exc:
         # Details (paths, ffmpeg/piper output) stay in the log; the client gets a generic message.
         logger.exception("Voice chat failed for project_id=%s file=%s", project_id, audio.filename)
+        raise_if_provider_unavailable(exc)
         return JSONResponse(
             status_code=status.HTTP_400_BAD_REQUEST,
             content={"signal": ResponseStatus.VOICE_CHAT_FAILED.value, "message": "Voice chat failed"},

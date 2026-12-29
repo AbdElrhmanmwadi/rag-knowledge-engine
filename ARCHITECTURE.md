@@ -63,9 +63,6 @@
     └──────────────────────┘
 ```
 
-> Note: `docker/docker-compose.yml` also defines a `mongodb` service, but the
-> application code does not use MongoDB — all relational state is in PostgreSQL.
-
 ---
 
 ## Authentication & Authorization
@@ -394,7 +391,7 @@ LANGSMITH_TRACING / LANGSMITH_API_KEY / LANGSMITH_PROJECT / LANGSMITH_ENDPOINT
 
 ### Local / Docker
 
-`docker/docker-compose.yml` runs the full stack (11 services). See
+`docker/docker-compose.yml` runs the full stack (10 services). See
 [docker/README.md](docker/README.md) for setup, env files, and monitoring.
 
 ```
@@ -403,7 +400,6 @@ docker/docker-compose.yml
 ├─ frontend          (placeholder web UI — replace with the real frontend)
 ├─ nginx             (reverse proxy :80 → backend / grafana / prometheus)
 ├─ pgvector          (PostgreSQL + pgvector)         → relational + vector store
-├─ mongodb           (defined but UNUSED by the app)
 ├─ qdrant            (available; not the active backend unless VECTOR_DB_BACKEND=QDRANT)
 ├─ libretranslate    (--load-only ar,en)             → translation
 ├─ prometheus        (scrapes backend /metrics + exporters)

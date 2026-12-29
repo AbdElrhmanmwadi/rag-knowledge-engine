@@ -1,10 +1,12 @@
 from typing import Optional
 
-from pydantic import BaseModel, field_validator
+from pydantic import BaseModel, Field, field_validator
+
+from routes.schemes.common import MAX_DB_INT
 
 
 class TranslationFileRequest(BaseModel):
-    project_id: int
+    project_id: int = Field(ge=1, le=MAX_DB_INT)
     file_id: str
     source_lang: Optional[str] = "auto"
     target_lang: Optional[str] = None
