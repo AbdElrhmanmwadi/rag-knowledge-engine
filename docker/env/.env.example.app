@@ -47,7 +47,9 @@ PRIMARY_LANG="en"
 DEFAULT_LANG="en"
 
 # ========================= Translation (libretranslate service) =========================
-TRANSLATION_ENGINE="LIBRETRANSLATE"
+# LLM translates with GENERATION_BACKEND and returns a Word file; LIBRETRANSLATE needs
+# the settings below and handles only simple files well.
+TRANSLATION_ENGINE="LLM"
 TRANSLATION_API_KEY=""
 TRANSLATION_BASE_URL="http://libretranslate:5000/translate"
 TRANSLATION_FILE_ENDPOINT_URL="http://libretranslate:5000/translate_file"

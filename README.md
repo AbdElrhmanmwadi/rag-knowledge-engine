@@ -260,7 +260,9 @@ FRONTEND_BASE_URL=https://your-domain.com
 RESEND_API_KEY=your_resend_key
 
 # Translation (LibreTranslate)
-TRANSLATION_ENGINE=LIBRETRANSLATE
+# LLM translates with GENERATION_BACKEND and returns a Word file; LIBRETRANSLATE needs
+# the settings below and handles only simple files well.
+TRANSLATION_ENGINE=LLM
 TRANSLATION_BASE_URL=http://localhost:5000/translate
 TRANSLATION_FILE_ENDPOINT_URL=http://localhost:5000/translate_file
 DEFAULT_TARGET_LANG=ar

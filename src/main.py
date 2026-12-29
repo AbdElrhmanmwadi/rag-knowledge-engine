@@ -91,7 +91,9 @@ async def startup_event():
     app.embedding_client = LLM_Provider_Factory.create(provider=settings.EMBEDDING_BACKEND)
     app.embedding_client.set_embedding_model(model_id=settings.EMBEDDING_MODEL_ID,
                                              embedding_size=settings.EMBEDDING_MODEL_SIZE)
-    app.translation_provider = translation_provider_factory.create(provider=settings.TRANSLATION_ENGINE)
+    app.translation_provider = translation_provider_factory.create(
+        provider=settings.TRANSLATION_ENGINE, generation_client=app.generation_client
+    )
     
     app.vectordb_client = vectordb_provider_factory.create(provider=settings.VECTOR_DB_BACKEND)
     if app.vectordb_client is None:

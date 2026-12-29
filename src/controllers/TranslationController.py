@@ -1,4 +1,5 @@
 import os
+import re
 
 from fastapi import status
 from stores.translation.TranslationExceptions import TranslationException
@@ -82,7 +83,8 @@ class TranslationController(BaseController):
             # Build output file path and save translated file
             translated_file_name = self._build_translated_file_name(
                 source_file_name=source_asset.asset_name,
-                target_lang=translation_job.target_lang
+                target_lang=translation_job.target_lang,
+                extension=self.translation_provider.output_extension(source_asset.asset_name)
             )
             translated_file_path, stored_file_name = DataController().generate_unique_file_Path(
                 orig_file_name=translated_file_name,
@@ -190,10 +192,11 @@ class TranslationController(BaseController):
         project_files_path = ProjectController().get_project_files_path(project_id=str(project_id))
         return os.path.join(project_files_path, file_name)
 
-    def _build_translated_file_name(self, source_file_name: str, target_lang: str):
-        file_root, file_extension = os.path.splitext(source_file_name)
+    def _build_translated_file_name(self, source_file_name: str, target_lang: str, extension: str):
+        # The stored name starts with a random key that means nothing to the user.
+        file_root = re.sub(r"^[a-z0-9]{12}_(?=.)", "", os.path.splitext(source_file_name)[0])
         language_suffix = self._sanitize_file_name_part(target_lang or self.app_settings.DEFAULT_TARGET_LANG)
-        return f"{file_root}_{language_suffix}_translated{file_extension}"
+        return f"{file_root}_{language_suffix}_translated{extension}"
 
     def _sanitize_file_name_part(self, value: str):
         sanitized_value = "".join(
